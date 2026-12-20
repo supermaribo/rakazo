@@ -14,6 +14,7 @@ import {
   cardExpiry,
   isIdentityConfirmationRequired,
   newVaultImportRows,
+  sendVaultImport,
   VAULT_KINDS,
   vaultImportCounts,
   vaultImportProblems,
@@ -32,29 +33,30 @@ import * as Clipboard from "expo-clipboard";
 import type { NativeStackNavigationOptions } from "expo-router";
 import { useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BotEmailAddressesGroup } from "../../components/bot-email";
-import { useIdentityConfirmation } from "../../components/confirm-identity";
-import { ListSearchInput } from "../../components/list-search-input";
-import { LoadFailure } from "../../components/load-failure";
-import { LongPressMenu } from "../../components/long-press-menu";
-import { NativeSegmentedControl } from "../../components/native-segmented-control";
-import { NativeSymbol } from "../../components/native-symbol";
-import { SettingsGroup, SettingsRow } from "../../components/settings-group";
-import { VaultItemEditor } from "../../components/vault-item-editor";
-import { VaultItemSheet } from "../../components/vault-item-sheet";
-import { VaultTile } from "../../components/vault-tile";
-import { mobileTokens } from "../../lib/appearance";
-import { presentMessageActionSheet } from "../../lib/message-action-sheet";
-import type { MobileBot } from "../../lib/mobile-types";
-import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native";
-import { iosAtLeast } from "../../lib/native-controls";
-import { queryClient, rpcQuery } from "../../lib/query";
-import { settingsRpc, settingsTarget } from "../../lib/settings-target";
-import { useSideInsets } from "../../lib/side-insets";
-import { errorText } from "../../lib/user-error";
-import type { VaultBots, VaultItem, VaultSave } from "../../lib/vault";
+import { BotEmailAddressesGroup } from "../../components/bots/bot-email";
+import { NativeSegmentedControl } from "../../components/native/native-segmented-control";
+import { NativeSymbol } from "../../components/native/native-symbol";
+import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
+import { ListSearchInput } from "../../components/ui/list-search-input";
+import { LoadFailure } from "../../components/ui/load-failure";
+import { LongPressMenu } from "../../components/ui/long-press-menu";
+import { useIdentityConfirmation } from "../../components/vault/confirm-identity";
+import { useCredentialProviderVault } from "../../components/vault/credential-provider-vault";
+import { VaultItemEditor } from "../../components/vault/vault-item-editor";
+import { VaultItemSheet } from "../../components/vault/vault-item-sheet";
+import { VaultTile } from "../../components/vault/vault-tile";
+import type { MobileBot } from "../../lib/api/mobile-types";
+import { errorText } from "../../lib/api/user-error";
+import { mobileTokens } from "../../lib/appearance/appearance";
+import { useSideInsets } from "../../lib/layout/side-insets";
+import { presentMessageActionSheet } from "../../lib/messages/message-action-sheet";
+import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
+import { iosAtLeast } from "../../lib/native/native-controls";
+import { queryClient, rpcQuery } from "../../lib/query/query";
+import { settingsRpc, settingsTarget } from "../../lib/query/settings-target";
+import type { VaultBots, VaultItem, VaultSave } from "../../lib/vault/vault";
 import {
   billingChoices,
   filterVaultItems,
@@ -65,8 +67,8 @@ import {
   vaultKindSymbol,
   vaultKindsPresent,
   withItem,
-} from "../../lib/vault";
-import { pickVaultCsv } from "../../lib/vault-import";
+} from "../../lib/vault/vault";
+import { pickVaultCsv } from "../../lib/vault/vault-import";
 
 type RowAction = "edit" | "remove";
 const IMPORT = "import";
@@ -206,6 +208,7 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
     ownVault: Boolean(picker?.ownVault),
     otherSpaces: (picker?.spaces ?? 1) > 1,
   });
+  const ecp = useCredentialProviderVault({ target, onChanged: () => void refetchList() });
 
   const startAdding = useCallback((kind: VaultKind) => {
     setOpened(null);
@@ -236,12 +239,13 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
                 disabled: !listed,
                 onPress: () => importCsv.current(),
               },
+              ...ecp.headerMenuItems,
             ],
           },
         },
       ],
     } satisfies NativeStackNavigationOptions);
-  }, [listed, navigation, startAdding, t]);
+  }, [listed, navigation, startAdding, t, ecp.headerMenuItems]);
 
   // Read on this device: the export itself is never uploaded.
   async function reviewImport() {
@@ -278,11 +282,10 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
       setPending(true);
       try {
         await beforeChange();
-        // Each login is encrypted and saved in turn: 100 took about 4 s without a database.
-        const result = await rpc(
-          "vault/import",
-          { scope, rows: plan.rows },
-          { timeoutMs: IMPORT_TIMEOUT_MS },
+        // Each login is encrypted and saved in turn: a batch of 100 took about 4 s without a
+        // database.
+        const result = await sendVaultImport(plan.rows, (rows) =>
+          rpc("vault/import", { scope, rows }, { timeoutMs: IMPORT_TIMEOUT_MS }),
         );
         const reminder = t`Delete the exported file now. It holds your passwords unencrypted.`;
         // Not over another screen the person has moved to, as a value shown from here isn't.
@@ -435,6 +438,7 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
 
   function runAction(item: BotSecretMetadata, action: RowAction) {
     if (pending) return;
+    if (action === "edit" && ecp.open(item)) return;
     if (action === "edit") void edit(item);
     if (action === "remove") confirmRemove(item);
   }
@@ -480,11 +484,12 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
             actions={[
               ...VAULT_KINDS.map((kind) => ({ id: kind, title: vaultKindLabel(kind) })),
               { id: IMPORT, title: t`Import CSV`, attributes: { disabled: !listed } },
+              ...ecp.menuActions,
             ]}
             onPressAction={({ nativeEvent }) =>
               nativeEvent.event === IMPORT
                 ? void reviewImport()
-                : startAdding(nativeEvent.event as VaultKind)
+                : ecp.pick(nativeEvent.event) || startAdding(nativeEvent.event as VaultKind)
             }
           >
             {/* A plain view: on Android the menu opens from its own Pressable, which a
@@ -500,10 +505,38 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
             </View>
           </MenuView>
         ) : null}
-        {items && items.length >= VAULT_SEARCH_MIN_ITEMS ? (
+        {items && (items.length >= VAULT_SEARCH_MIN_ITEMS || query.trim()) ? (
           <ListSearchInput query={query} setQuery={setQuery} />
         ) : null}
-        {kinds.length > 1 ? (
+        {kinds.length > 3 ? (
+          <ScrollView
+            horizontal
+            contentInsetAdjustmentBehavior="never"
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsScroll}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {[
+              { value: "all" as const, label: t`All` },
+              ...kinds.map((kind) => ({ value: kind, label: filterLabel(kind) })),
+            ].map((option) => {
+              const active = option.value === activeFilter;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setFilter(option.value)}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : kinds.length > 1 ? (
           <NativeSegmentedControl
             accessibilityLabel={t`Kind`}
             value={activeFilter}
@@ -531,11 +564,19 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
                   key={item.name}
                   actions={[
                     ...(readable
-                      ? [{ id: "edit", title: t`Edit`, attributes: { disabled: pending } }]
+                      ? [
+                          {
+                            id: "edit",
+                            title: t`Edit`,
+                            image: "pencil" as const,
+                            attributes: { disabled: pending },
+                          },
+                        ]
                       : []),
                     {
                       id: "remove",
                       title: t`Remove`,
+                      image: "trash",
                       attributes: { destructive: true, disabled: pending },
                     },
                   ]}
@@ -551,12 +592,15 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
                       accessibilityRole="button"
                       dimmed={pending}
                       onPress={() => {
+                        // A provider login opens its own sheet and says where it fills from.
+                        if (ecp.open(item)) return;
                         setNotice(null);
                         setOpened(item.name);
                       }}
                       onLongPress={onLongPress}
                       title={item.title}
                       detail={vaultItemSubtitle(item) || undefined}
+                      value={ecp.source(item.name)}
                       chevron="right"
                       leading={
                         <VaultTile
@@ -577,6 +621,7 @@ function VaultItems({ spaceId }: { spaceId: string | undefined }) {
             })}
           </SettingsGroup>
         ) : null}
+        {ecp.view}
         {scope === "account" ? <BotEmailAddressesGroup /> : null}
       </ScrollView>
       {openedItem ? (
@@ -648,5 +693,16 @@ function createStyles() {
       backgroundColor: native.fill,
       marginEnd: 12,
     },
+    chipsScroll: { marginHorizontal: -20 },
+    chipsRow: { flexDirection: "row", gap: 8, paddingHorizontal: 20 },
+    chip: {
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: native.fill,
+    },
+    chipActive: { backgroundColor: tokens.primary },
+    chipText: { color: native.label, fontSize: 14, fontWeight: "500" },
+    chipTextActive: { color: tokens.primaryForeground, fontWeight: "600" },
   });
 }

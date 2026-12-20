@@ -7,18 +7,40 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPageSession, PagesProvider } from "../../lib/pages";
+import { createPageSession, PagesProvider } from "../../lib/pages/pages";
 import { PageNotice } from "./PageNotice";
 import { PageViewHost } from "./PageViewHost";
 
-vi.mock("@lingui/react/macro", () => ({
-  useLingui: () => ({ i18n: { locale: "en" }, t: String.raw }),
-  Trans: ({ children }: { children: ReactNode }) => children,
-}));
-vi.mock("../../lib/query", () => ({
+vi.mock("../../lib/query/query", () => ({
+  useSave: () => ({ pending: false, error: null, run: vi.fn() }),
   useSpaceQueries: () => ({
-    pages: {
+    pins: {
+      list: { key: () => ["pins"] },
+    },
+    pageReviews: {
+      grants: { key: () => ["grants"] },
       get: {
+        queryOptions: ({ input }: { input: { pageId: string } }) => ({
+          queryKey: ["page-review", input],
+          queryFn: async () => ({
+            id: input.pageId,
+            title: "Plan",
+            code: "",
+            images: {},
+            version: 1,
+            currentVersion: 1,
+            owner: true,
+            canComment: true,
+          }),
+        }),
+      },
+      state: { queryOptions: () => ({ queryKey: ["state"], queryFn: async () => ({}) }) },
+    },
+    pages: {
+      chatPins: { key: () => ["chatPins"] },
+      list: { key: () => ["pages"] },
+      get: {
+        queryKey: () => ["page"],
         // Like the server: the link only when asked for.
         queryOptions: ({ input }: { input: { pageId: string; link?: true } }) => ({
           queryKey: ["page", input],
@@ -26,6 +48,9 @@ vi.mock("../../lib/query", () => ({
             id: "p1",
             title: "Plan",
             code: "",
+            version: 1,
+            pinned: false,
+            abilities: [],
             owner: { name: "" },
             visibility: "link",
             shareUrl: input.link === true ? "https://rakazo.example/p/1" : null,
@@ -34,9 +59,6 @@ vi.mock("../../lib/query", () => ({
       },
     },
   }),
-}));
-vi.mock("../../lib/page-actions", () => ({
-  pageMutationOptions: () => ({ rename: {}, setVisibility: {} }),
 }));
 vi.mock("./PageView", () => ({
   PageView: ({ composer, share }: { composer: ReactNode; share: ReactNode }) => (
@@ -74,6 +96,9 @@ it("docks the chat's composer over a tablet's page sheet, so its reply goes to t
       </QueryClientProvider>,
     ),
   );
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await act(flush);
   expect(session.dock.get().node).not.toBeNull();
   const card = {
@@ -109,6 +134,9 @@ it("shows the link when Share opens on a page that is already shared", async () 
       </QueryClientProvider>,
     ),
   );
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await act(flush);
   const share = document.querySelector('[data-testid="page-share"]');
   expect(share?.textContent).toContain("Open link");

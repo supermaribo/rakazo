@@ -1,10 +1,6 @@
 import { ORPCError, onError, os } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import {
-  ComputerBusyError,
-  ComputerSpaceDeletingError,
-  WorkspacePathError,
-} from "@rakazo/adapters";
+import { WorkspacePathError } from "@rakazo/adapters";
 import { ClientError } from "@rakazo/core";
 import {
   BotSectionNameConflictError,
@@ -17,6 +13,7 @@ import {
   ComputerLimitError,
   InstructionConflictError,
   InvalidSpaceNameError,
+  NameTakenError,
   OrganizationLimitError,
   SharedOrganizationError,
   SpaceDeletionInProgressError,
@@ -30,9 +27,8 @@ import {
 } from "@rakazo/db";
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it } from "vitest";
-import { ArtifactListCursorError } from "./artifacts.js";
-import { NameTakenError } from "./availability.js";
-import { PageListCursorError, PageShareConflictError } from "./pages.js";
+import { ArtifactListCursorError } from "./content/artifacts.js";
+import { PageListCursorError, PageShareConflictError } from "./content/pages.js";
 import { handleRpcError } from "./rpc-errors.js";
 
 /** Each domain refusal with the answer its routes wrote by hand before the central mapping. */
@@ -92,8 +88,6 @@ const REFUSALS: Array<[error: Error, code: string, status: number, message: stri
     "Review the current instructions before restoring.",
   ],
   [new BotSectionNameConflictError(), "CONFLICT", 409, "Section name already used"],
-  [new ComputerBusyError(), "CONFLICT", 409, "Computer is busy"],
-  [new ComputerSpaceDeletingError(), "CONFLICT", 409, "Computer is busy"],
   [new PageListCursorError(), "BAD_REQUEST", 400, "Invalid page list cursor"],
   [
     new PageShareConflictError(),

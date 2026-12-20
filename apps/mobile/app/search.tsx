@@ -3,9 +3,19 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { botColors, typeScale } from "@rakazo/ui-tokens";
 import type { NativeStackNavigationProp } from "expo-router";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
-import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { TextInputInstance } from "react-native";
+import type { ReactElement } from "react";
 import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { StyleProp, TextInputInstance, TextStyle } from "react-native";
+import {
+  AccessibilityInfo,
   Alert,
   FlatList,
   Platform,
@@ -18,24 +28,26 @@ import {
 } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BotAvatar } from "../components/bot-avatar";
-import { GlassIconButton } from "../components/glass-icon-button";
-import { GroupAvatar } from "../components/group-avatar";
-import { NativeActionButton } from "../components/native-action-button";
-import { NativeSymbol } from "../components/native-symbol";
-import { readableGutters } from "../lib/adaptive-layout";
-import { currentApiBase, selectedSpaceId, spaceSelectionSeq } from "../lib/api";
-import { selectSpace } from "../lib/api-server";
-import { mobileTokens, resolveMobileAppearance } from "../lib/appearance";
-import { CallKeyboardContext } from "../lib/call-keyboard-context";
-import { useContentBottomInset } from "../lib/content-bottom-inset";
-import { useUiLocale } from "../lib/i18n";
-import { native, useThemedStyles } from "../lib/native";
-import { getSearchInbox, subscribeSearchInbox } from "../lib/search-inbox";
-import type { SearchSheetRow } from "../lib/search-sheet";
-import { searchSheetRows } from "../lib/search-sheet";
-import { currentSessionGeneration } from "../lib/session";
-import { useSearch } from "../lib/use-search";
+import { BotAvatar } from "../components/bots/bot-avatar";
+import { GroupAvatar } from "../components/bots/group-avatar";
+import { GlassIconButton } from "../components/native/glass-icon-button";
+import { NativeSymbol } from "../components/native/native-symbol";
+import { EmptyState } from "../components/ui/empty-state";
+import { LoadFailure } from "../components/ui/load-failure";
+import { currentApiBase, selectedSpaceId, spaceSelectionSeq } from "../lib/api/api";
+import { selectSpace } from "../lib/api/api-server";
+import { currentSessionGeneration } from "../lib/api/session";
+import { mobileTokens, resolveMobileAppearance } from "../lib/appearance/appearance";
+import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
+import { useUiLocale } from "../lib/i18n/i18n";
+import { readableGutters } from "../lib/layout/adaptive-layout";
+import { useContentBottomInset } from "../lib/layout/content-bottom-inset";
+import { native, useThemedStyles } from "../lib/native/native";
+import { getSearchInbox, subscribeSearchInbox } from "../lib/search/search-inbox";
+import type { SearchSheetRow } from "../lib/search/search-sheet";
+import { searchSheetRows } from "../lib/search/search-sheet";
+import { useSearch } from "../lib/search/use-search";
+import { selectSpaceAcrossOrganizations } from "../lib/spaces/organizations";
 
 const kindIcons = {
   conversation: { ios: "bubble.left.and.bubble.right", android: "chatbubbles-outline" },
@@ -65,6 +77,20 @@ export default function SearchSheet() {
   const spaces = useSyncExternalStore(subscribeSearchInbox, getSearchInbox);
   const { hits, loading, error, retry } = useSearch(query);
   const rows = useMemo(() => searchSheetRows(spaces, query, hits), [spaces, query, hits, locale]);
+  // The search field keeps focus, so tell screen readers once when a typed query finishes with no
+  // rows. Keyed to the loading edge: `loading` only falls after a response, so a query typed before
+  // its debounce ends (or cleared mid-search) is never announced.
+  const searching = useRef(false);
+  useEffect(() => {
+    if (loading) {
+      searching.current = true;
+    } else if (searching.current) {
+      searching.current = false;
+      if (query.trim() && !error && rows.length === 0) {
+        AccessibilityInfo.announceForAccessibility(t`No results`);
+      }
+    }
+  }, [loading]);
 
   const cancelOpen = useCallback(() => {
     attempt.current += 1;
@@ -102,7 +128,8 @@ export default function SearchSheet() {
     opening.current = true;
     const currentAttempt = ++attempt.current;
     const isCurrent = () => focused.current && attempt.current === currentAttempt;
-    const previousSpaceId = selectedSpaceId();
+    let previousSpaceId = selectedSpaceId();
+    const initialSeq = spaceSelectionSeq();
     const generation = currentSessionGeneration();
     const apiBase = currentApiBase();
     let selected = false;
@@ -110,11 +137,17 @@ export default function SearchSheet() {
     let navigated = false;
     try {
       if (row.spaceId) {
-        const selection = selectSpace(row.spaceId);
-        selectionSeq = spaceSelectionSeq();
-        selected = await selection;
+        selected = await selectSpaceAcrossOrganizations(row.spaceId, async (spaceId) => {
+          if (!isCurrent() || initialSeq !== spaceSelectionSeq()) return false;
+          previousSpaceId = selectedSpaceId();
+          const selection = selectSpace(spaceId);
+          selectionSeq = spaceSelectionSeq();
+          return selection;
+        });
         if (
           !isCurrent() ||
+          generation !== currentSessionGeneration() ||
+          apiBase !== currentApiBase() ||
           selectionSeq !== spaceSelectionSeq() ||
           (selected && selectedSpaceId() !== row.spaceId)
         )
@@ -127,6 +160,8 @@ export default function SearchSheet() {
       await KeyboardController.dismiss();
       if (
         !isCurrent() ||
+        generation !== currentSessionGeneration() ||
+        apiBase !== currentApiBase() ||
         (selectionSeq !== undefined &&
           (selectionSeq !== spaceSelectionSeq() || selectedSpaceId() !== row.spaceId))
       )
@@ -230,23 +265,17 @@ export default function SearchSheet() {
           paddingBottom: contentBottomInset + 16,
         }}
         ListEmptyComponent={
-          error ? undefined : (
-            <Text style={styles.empty}>{loading ? t`Searching…` : t`No results`}</Text>
-          )
+          error ? undefined : <EmptyState message={loading ? t`Searching…` : t`No results`} />
         }
         ListFooterComponent={
           error ? (
-            <View style={styles.failure}>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <NativeActionButton
-                label={t`Try again`}
-                prominence="secondary"
-                size="compact"
-                onPress={retry}
-              />
-            </View>
+            <LoadFailure
+              message={error}
+              actionLabel={t`Try again`}
+              centered
+              style={styles.failure}
+              onRetry={retry}
+            />
           ) : undefined
         }
         renderItem={({ item }) => (
@@ -279,7 +308,7 @@ export default function SearchSheet() {
               </View>
               {/* Two lines, so the matched words fit after the text before them. */}
               <Text numberOfLines={2} style={styles.preview}>
-                {item.preview}
+                {highlightSearchPreview(item.preview, query, styles.previewMatch)}
               </Text>
             </View>
           </Pressable>
@@ -343,8 +372,35 @@ function createStyles() {
       ...typeScale.secondary,
       writingDirection: "auto",
     },
+    previewMatch: {
+      color: native.label,
+      fontWeight: "600",
+    },
     empty: { color: native.secondaryLabel, fontSize: 16, paddingHorizontal: 20, paddingTop: 28 },
     failure: { alignItems: "flex-start", gap: 12, paddingHorizontal: 20, paddingTop: 28 },
     error: { color: tokens.destructive, fontSize: 14 },
   });
+}
+
+function highlightSearchPreview(preview: string, query: string, matchStyle: StyleProp<TextStyle>) {
+  const needle = query.trim();
+  if (!needle) return preview;
+  const lowerPreview = preview.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: Array<string | ReactElement> = [];
+  let start = 0;
+  let matchIndex = lowerPreview.indexOf(lowerNeedle, start);
+  while (matchIndex !== -1) {
+    if (matchIndex > start) parts.push(preview.slice(start, matchIndex));
+    parts.push(
+      <Text key={matchIndex} style={matchStyle}>
+        {preview.slice(matchIndex, matchIndex + needle.length)}
+      </Text>,
+    );
+    start = matchIndex + needle.length;
+    matchIndex = lowerPreview.indexOf(lowerNeedle, start);
+  }
+  if (parts.length === 0) return preview;
+  if (start < preview.length) parts.push(preview.slice(start));
+  return parts;
 }

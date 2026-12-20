@@ -1,10 +1,11 @@
 import { DEFAULT_COMPUTER_SCREEN } from "@rakazo/core";
-import type { ComputerProviderDefinition } from "../../../computer-provider-descriptor.js";
+import type { ComputerProviderDefinition } from "../../../computers/computer-provider-descriptor.js";
 
 export const wuyingComputer: ComputerProviderDefinition = {
   capabilities: {
     terminal: false,
     inPlaceUpdate: false,
+    forceRestart: false,
     nativeShell: true,
     runsOnUserMachine: false,
     screen: DEFAULT_COMPUTER_SCREEN,

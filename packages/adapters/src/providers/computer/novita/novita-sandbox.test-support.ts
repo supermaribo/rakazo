@@ -8,12 +8,16 @@ import {
 } from "novita-sandbox";
 import { parse } from "shell-quote";
 import { vi } from "vitest";
-import { desktopCommandResponder, simpleCommand } from "../../../linux-desktop.test-support.js";
 import type {
   CommandResult,
   RemoteDesktop,
   RemoteDesktopSdk,
-} from "../../../remote-desktop-sandbox.js";
+} from "../../../computers/sandbox/remote-desktop-sandbox.js";
+import { fakeWorkspaceArchive } from "../../../computers/sandbox/remote-desktop-sandbox.test-support.js";
+import {
+  desktopCommandResponder,
+  simpleCommand,
+} from "../../../computers/screens/linux-desktop.test-support.js";
 import type {
   NovitaApi,
   NovitaCommandHandle,
@@ -284,7 +288,7 @@ export class NovitaEmulator implements NovitaApi {
     command: string,
     envs: Record<string, string>,
   ): CommandResult {
-    const desktop = computer.respond(command);
+    const desktop = computer.respond(command) ?? fakeWorkspaceArchive(command, computer.files);
     if (desktop) return desktop;
     const parsed = parse(command, (name) => envs[name] ?? "");
     const argv = parsed.filter((token): token is string => typeof token === "string");
@@ -347,7 +351,7 @@ export function fakeNovita() {
               for (const [path, file] of files)
                 if (command.includes(`'${path}'`)) file.mode = 0o700;
             }
-            const desktopAnswer = respond(command);
+            const desktopAnswer = respond(command) ?? fakeWorkspaceArchive(command, files);
             if (desktopAnswer) return desktopAnswer;
             const parsed = parse(command);
             const argv = parsed.filter((token): token is string => typeof token === "string");

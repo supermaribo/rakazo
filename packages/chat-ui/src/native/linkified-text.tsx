@@ -1,10 +1,11 @@
+import { linkLabel } from "@rakazo/contracts";
 import type { ColorTokens } from "@rakazo/ui-tokens";
 import { typeScale } from "@rakazo/ui-tokens";
 import type { ReactNode } from "react";
 import { Fragment, memo } from "react";
 import type { TextStyle } from "react-native";
 import { Text, View } from "react-native";
-import { linkFaviconOrigin, linkLabel, plainTextLinkParts } from "../markdown";
+import { linkFaviconOrigin, plainTextLinkParts } from "../markdown";
 import { MarkdownPageChip } from "./chips";
 import { contraryDirection } from "./direction";
 import { ISOLATE, LinkFavicon, POP_ISOLATE, useNativeLinkConfirm, WORD_JOINER } from "./links";
@@ -67,9 +68,14 @@ export const LinkifiedText = memo(function LinkifiedText({
     // Links in a bubble are the bubble's text colour, so the underline is what marks them.
     textDecorationColor: linkColor,
   };
-  const style = [{ color, ...typeScale.body }, contraryDirection(children) && layout.farSideText];
   const paragraph = (text: string, key?: number) => (
-    <Text key={key} style={style}>
+    <Text
+      key={key}
+      style={[
+        { color, ...typeScale.body },
+        contraryDirection(text, children) && layout.farSideText,
+      ]}
+    >
       {plainTextLinkParts(text).map((part, index) => {
         if (part.type === "text") {
           return renderText ? (

@@ -1,12 +1,12 @@
 import type { Routine } from "@rakazo/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SetURLSearchParams } from "react-router-dom";
-import type { Panel, RightPanelState } from "../../lib/right-panel-state";
+import type { Panel, RightPanelState } from "./right-panel-state";
 import {
   readRightPanelState,
   rightPanelStorageKey,
   writeRightPanelState,
-} from "../../lib/right-panel-state";
+} from "./right-panel-state";
 
 /** The panel beside the chat. Each chat remembers its own; see `useRightPanelRestore`. */
 export function useRightPanel({
@@ -165,4 +165,24 @@ export function useRightPanelRestore({
       return;
     writeRightPanelState(panelStorageKey, panel, editingRoutineId);
   }, [panelStorageKey, restoredPanelKey, panel, editingRoutineId]);
+}
+
+export function chatSettingsOpener(
+  rightPanel: RightPanel,
+  userId: string | undefined,
+  currentSpaceId: string | undefined,
+  openSpaceChat: (spaceId: string, path: string) => void,
+  navigate: (path: string) => void,
+) {
+  return function openChatSettings(kind: "bot" | "group", id: string, spaceId = currentSpaceId) {
+    const destKey = userId && spaceId ? rightPanelStorageKey(userId, spaceId, kind, id) : null;
+    const nextPanel = kind === "bot" ? "settings" : "group-settings";
+    const path = kind === "bot" ? `/app/${id}` : `/app/g/${id}`;
+    if (spaceId && spaceId !== currentSpaceId) {
+      if (destKey) writeRightPanelState(destKey, nextPanel);
+      openSpaceChat(spaceId, path);
+      return;
+    }
+    rightPanel.openPanelInChat(destKey, nextPanel, () => navigate(path));
+  };
 }

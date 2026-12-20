@@ -23,7 +23,7 @@ test("Android's recent-runs page size matches the API's", () => {
       "apps/mobile/modules/rakazo-notifications/android/src/main/java/com/rakazo/notifications/RakazoNotificationService.kt",
       /const val RECENT_LIMIT = (\d+)/,
     ),
-    capture("apps/api/src/runs.ts", /const RECENT_LIMIT = (\d+);/),
+    capture("apps/api/src/threads/runs.ts", /const RECENT_LIMIT = (\d+);/),
   );
 });
 
@@ -33,7 +33,7 @@ test("iOS file drop finds the composer by its test id", () => {
       "apps/mobile/modules/rakazo-file-drop/ios/RakazoFileDropModule.swift",
       /static let composerID = "([^"]+)"/,
     ),
-    capture("apps/mobile/components/thread-composer.tsx", /testID="(chat-composer[^"]*)"/),
+    capture("apps/mobile/components/composer/thread-composer.tsx", /testID="(chat-composer[^"]*)"/),
   );
 });
 
@@ -49,7 +49,10 @@ test("the supervisor refuses a page browser request with the code adapters recog
 
 test("the updater's default project name is the one production Compose pins", () => {
   assert.equal(
-    capture("packages/core/src/compose-update.ts", /DEFAULT_COMPOSE_PROJECT_NAME = "([^"]+)";/),
+    capture(
+      "packages/core/src/deployment/compose-update.ts",
+      /DEFAULT_COMPOSE_PROJECT_NAME = "([^"]+)";/,
+    ),
     capture("infra/compose/docker-compose.prod.yml", /^name: (\S+)$/m),
   );
 });
@@ -71,12 +74,30 @@ test("Kubernetes computers use the published Compose image repository", () => {
   );
 });
 
-test("table column widths are capped at the cell's own max-width", () => {
-  assert.equal(
-    `${capture("packages/chat-ui/src/table-utils.ts", /const MAX_WIDTH_CHARS = (\d+);/)}ch`,
-    capture(
-      "packages/chat-ui/src/markdown-table.css",
-      /^\.rk-table-cell-text \{[^}]*max-width: (\S+);/m,
-    ),
+test("Depot's pull request test workflow is the one GitHub runs on main", () => {
+  const [depot, github] = [".depot", ".github"].map((folder) =>
+    readFileSync(path.join(root, folder, "workflows/test-suites.yml"), "utf8"),
   );
+  assert.ok(
+    depot === github,
+    "copy .github/workflows/test-suites.yml to .depot/workflows/test-suites.yml",
+  );
+});
+
+test("remote computers install the same uv release as the Docker computer image", () => {
+  const dockerfile = "infra/sandboxes/computer/Dockerfile";
+  const desktop = "packages/adapters/src/computers/screens/linux-desktop.ts";
+  assert.equal(
+    capture(desktop, /const UV_VERSION = "([^"]+)";/),
+    capture(dockerfile, /ARG UV_VERSION=(\S+)/),
+  );
+  for (const [arch, dockerArch] of [
+    ["x86_64", "amd64"],
+    ["aarch64", "arm64"],
+  ]) {
+    assert.equal(
+      capture(desktop, new RegExp(`  ${arch}: "([0-9a-f]{64})"`)),
+      capture(dockerfile, new RegExp(`${dockerArch}\\) uv_arch=${arch}; uv_sha256=([0-9a-f]{64})`)),
+    );
+  }
 });

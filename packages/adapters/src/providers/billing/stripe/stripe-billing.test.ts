@@ -4,17 +4,16 @@ import {
   BillingPaymentNotCompletedError,
 } from "@rakazo/adapter-kit";
 import { describe, expect, it, vi } from "vitest";
-import type { StripeFailure } from "../../../testing/stripe-emulator.js";
-import { StripeEmulator } from "../../../testing/stripe-emulator.js";
 import {
   encodeStripeForm,
   mapStripeSubscriptionStatus,
   parseStripeWebhook,
-  STRIPE_API_VERSION,
   StripeBillingProvider,
   signStripeWebhook,
   stripeBillingConfigFromEnv,
 } from "./stripe-billing.js";
+import type { StripeFailure } from "./stripe-emulator.js";
+import { StripeEmulator } from "./stripe-emulator.js";
 
 function setup(wrapFetch?: (wire: StripeEmulator) => typeof fetch) {
   const wire = new StripeEmulator();
@@ -65,8 +64,7 @@ describe("Stripe billing HTTP boundary", () => {
 
     await provider.createCheckout({ customerId, seats: 4, ...urls });
     const plain = wire.requests.at(-1)!;
-    expect(STRIPE_API_VERSION).toBe("2026-09-30.endive");
-    expect(plain.headers.get("stripe-version")).toBe(STRIPE_API_VERSION);
+    expect(plain.headers.get("stripe-version")).toBe("2026-09-30.endive");
     expect(plain.form["subscription_data[billing_mode][type]"]).toBe("classic");
     expect(plain.headers.get("content-type")).toBe("application/x-www-form-urlencoded");
     expect(plain.form).toMatchObject({
@@ -221,6 +219,25 @@ describe("Stripe billing HTTP boundary", () => {
     expect(wire.subscriptions.map((s) => s.items.data[0]!.quantity)).toEqual([7, 1]);
   });
 
+  it("checks the seat writer again before retrying a transient failure", async () => {
+    const { wire, provider } = setup((wire) => async (input, init) => {
+      if (new URL(String(input)).pathname.startsWith("/v1/subscription_items/"))
+        wire.failures.push({ status: 503, message: "Try again" });
+      return wire.fetch(input, init);
+    });
+    const { customerId } = await provider.createCustomer(owner);
+    await seedHistory(wire, provider, customerId, ["active"]);
+    const lost = new Error("Lease lost");
+    const beforeWrite = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(lost);
+    await expect(provider.updateSeats(customerId, 7, beforeWrite)).rejects.toBe(lost);
+    expect(wire.requests.filter((r) => r.path.startsWith("/v1/subscription_items/"))).toHaveLength(
+      1,
+    );
+  });
+
   const writes = {
     seats: (provider: StripeBillingProvider, customerId: string) =>
       provider.updateSeats(customerId, 7),
@@ -291,6 +308,54 @@ describe("Stripe billing HTTP boundary", () => {
       expect(mapStripeSubscriptionStatus(status)).toBe(status);
     for (const status of ["canceled", "incomplete_expired"])
       expect(mapStripeSubscriptionStatus(status)).toBe("canceled");
+  });
+
+  it("counts a subscription as paid only once an invoice charged something", async () => {
+    const { wire, provider } = setup();
+    const { customerId } = await provider.createCustomer(owner);
+    await provider.createCheckout({ customerId, seats: 1, trialDays: 7, ...urls });
+    wire.completeCheckout(customerId);
+    // The trial's own invoice is paid, for nothing.
+    expect((await provider.getCustomerSubscription(customerId))?.paidAt).toBeUndefined();
+    // Stripe turns the subscription active before it collects the trial's charge.
+    wire.setStatus(customerId, "active");
+    expect((await provider.getCustomerSubscription(customerId))?.paidAt).toBeUndefined();
+    wire.billPeriod(customerId, "failed");
+    await expect(provider.getCustomerSubscription(customerId)).resolves.toMatchObject({
+      status: "past_due",
+    });
+    expect((await provider.getCustomerSubscription(customerId))?.paidAt).toBeUndefined();
+    wire.billPeriod(customerId, "paid");
+    await expect(provider.getCustomerSubscription(customerId)).resolves.toMatchObject({
+      status: "active",
+      paidAt: expect.any(Date),
+    });
+  });
+
+  it("finds the first paid invoice even when the newest one is a renewal", async () => {
+    const { wire, provider } = setup();
+    const { customerId } = await provider.createCustomer(owner);
+    await provider.createCheckout({ customerId, seats: 1, ...urls });
+    const subscriptionId = wire.completeCheckout(customerId);
+    const firstInvoice = wire.invoices.at(-1)!;
+    firstInvoice.status_transitions.paid_at = 1720000000;
+    wire.billPeriod(customerId, "paid");
+    await expect(provider.firstPaymentAt(subscriptionId)).resolves.toEqual(
+      new Date(1720000000 * 1000),
+    );
+  });
+
+  it("still counts a subscription as paid once a later charge fails and it ends", async () => {
+    const { wire, provider } = setup();
+    const { customerId } = await provider.createCustomer(owner);
+    await provider.createCheckout({ customerId, seats: 1, ...urls });
+    wire.completeCheckout(customerId);
+    wire.billPeriod(customerId, "failed");
+    wire.setStatus(customerId, "canceled");
+    await expect(provider.getCustomerSubscription(customerId)).resolves.toMatchObject({
+      status: "canceled",
+      paidAt: expect.any(Date),
+    });
   });
 
   it("reads the subscription's card fingerprint and credits the customer balance", async () => {
@@ -407,6 +472,19 @@ describe("Stripe billing HTTP boundary", () => {
       failures: [{ status: 429, message: "Too many requests" }],
       attempts: 2,
       sleeps: [500],
+      ok: true,
+    },
+    {
+      name: "caps a Retry-After HTTP date at the same limit as seconds",
+      failures: [
+        {
+          status: 429,
+          message: "slow",
+          headers: { "Retry-After": "Thu, 01 Jan 2099 00:00:00 GMT" },
+        },
+      ],
+      attempts: 2,
+      sleeps: [5000],
       ok: true,
     },
     {

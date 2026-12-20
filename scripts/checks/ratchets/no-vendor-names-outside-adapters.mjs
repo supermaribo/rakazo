@@ -16,30 +16,32 @@ export const exclude = [
   "scripts/checks/ratchets/**",
   // Names a user picks by name are product data: model providers and protocols, messaging apps,
   // the integrations catalog, and the settings another agent's import reads.
-  "packages/core/src/{model-providers,messaging-providers,featured-connectors,plugin-catalog}.ts",
+  "packages/core/src/{models/model-providers,messaging/messaging-providers,integrations/featured-connectors,integrations/plugin-catalog,integrations/mcp-source-presets}.ts",
   "packages/core/src/agent-import/**",
   // Composition roots wire vendors up and read their configuration, which AGENTS.md allows.
-  "apps/api/src/{app,env,index,monitoring,native-monitoring}.ts",
+  "apps/api/src/{app,env,index}.ts",
+  "apps/api/src/telemetry/{monitoring,native-monitoring}.ts",
   "apps/api/src/cli/**",
   "apps/worker/src/index.ts",
   // Build configuration. Deployment and tooling under infra/ and scripts/ are not included at all.
   "apps/*/{vite,playwright,metro,app}.config.{ts,js}",
   "apps/desktop/scripts/**",
   // The monitoring and logging sinks, which lint also lets load their vendor's SDK.
-  "{apps/desktop/src/main,apps/web/src/lib,apps/mobile/lib}/monitoring.ts",
+  "{apps/desktop/src/main/system,apps/web/src/lib/platform,apps/mobile/lib/platform}/monitoring.ts",
   "packages/logging/src/{sentry,axiom,axiom-sink}.ts",
 ];
 
 // Provider ids that are also ordinary words or name no vendor. A match outside adapters is
 // rarely a vendor reference, so they are not checked: "none", "fake", "desktop" and "local-vm" are plain
-// English, and Docker is the runtime self-hosting itself is built on.
-const UNCHECKED_COMPUTER_IDS = new Set(["none", "fake", "desktop", "docker", "local-vm"]);
+// English, Docker is the runtime self-hosting itself is built on, and "exe" is an executable
+// (`/proc/<pid>/exe`, `EXECUTE`); exe.dev is checked by its domain and SDK below.
+const UNCHECKED_COMPUTER_IDS = new Set(["none", "fake", "desktop", "docker", "local-vm", "exe"]);
 
 // Every computer provider registers its descriptor under its id, so a new one is checked from
 // the pull request that adds it.
 function computerProviderIds() {
   const source = readFileSync(
-    new URL("../../../packages/adapters/src/computer-providers.ts", import.meta.url),
+    new URL("../../../packages/adapters/src/computers/computer-providers.ts", import.meta.url),
     "utf8",
   );
   const ids = topLevelKeys(source, /computerProviders[^=]*=\s*\{/);
@@ -91,19 +93,22 @@ const VENDORS = [
   // Connectors
   "composio",
   "pipedream",
+  "digitalocean",
   // Memory
   "supermemory",
   "honcho",
   "hindsight",
   "serenity",
+  "mnemoverse",
   // Voice
   "elevenlabs",
   "cartesia",
   "fish[-_ ]?audio",
-  // Infrastructure: secrets, payments, monitoring, web search, and the SDKs computer providers
-  // are reached through
+  // Infrastructure: secrets, payments, partner programs, monitoring, web search, and the SDKs
+  // computer providers are reached through
   "infisical",
   "stripe",
+  "dub",
   "sentry",
   "axiom(?:hq)?",
   "alicloud",
@@ -113,6 +118,9 @@ const VENDORS = [
   "keenable",
   "boatdev",
   "insforge",
+  "onecli",
+  "exe\\.dev",
+  "exedev",
 ];
 
 const names = [...computerProviderIds(), ...VENDORS].join("|");

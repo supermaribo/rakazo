@@ -1,12 +1,15 @@
 import type {
   AdapterContext,
   AdapterDescriptor,
+  RealtimeVoiceSession,
+  RealtimeVoiceSessionRequest,
   SpeechClip,
   VoiceCapabilities,
   VoiceInfo,
   VoiceProvider,
   VoiceSynthesizeRequest,
   VoiceTranscribeRequest,
+  VoiceUsage,
   VoiceVerifyResult,
 } from "@rakazo/adapter-kit";
 import { VoiceAccountError } from "@rakazo/adapter-kit";
@@ -19,10 +22,12 @@ import {
   voiceLanguageHint,
   voiceRequestError,
   voiceUnreachable,
-} from "../../../voice-http.js";
-import type { VoiceProviderDefinition } from "../../../voice-provider-descriptor.js";
+} from "../../../voice/voice-http.js";
+import type { VoiceProviderDefinition } from "../../../voice/voice-provider-descriptor.js";
+import { openXaiRealtimeSession, XAI_REALTIME_MODEL } from "./xai-realtime.js";
 
 export const XAI_VOICE_PROVIDER_ID = "xai";
+const TRANSCRIPTION_MODEL = "grok-voice-transcribe-2.0";
 const API = "https://api.x.ai/v1";
 const PROVIDER = "xAI";
 
@@ -36,7 +41,7 @@ export class XaiVoiceProvider implements VoiceProvider {
       id: XAI_VOICE_PROVIDER_ID,
       contractVersion: "1",
       adapterVersion: "0.1.0",
-      capabilities: { catalog: true, synthesize: true, transcribe: true },
+      capabilities: { catalog: true, synthesize: true, transcribe: true, realtime: true },
     };
   }
 
@@ -93,14 +98,20 @@ export class XaiVoiceProvider implements VoiceProvider {
       signal,
     });
     if (!res.ok) throw xaiRequestError(res.status, "speaking", await readVoiceJson(res));
-    return { bytes: await readVoiceAudio(res, signal), mimeType: "audio/mpeg" };
+    return {
+      providerRequestId: res.headers.get("x-request-id") ?? undefined,
+      bytes: await readVoiceAudio(res, signal),
+      mimeType: "audio/mpeg",
+    };
   }
 
   async transcribe(
     request: VoiceTranscribeRequest,
     context: AdapterContext,
-  ): Promise<{ text: string }> {
+  ): Promise<{ text: string; usage?: VoiceUsage; providerRequestId?: string }> {
     const form = new FormData();
+    const model = request.model || TRANSCRIPTION_MODEL;
+    form.set("model", model);
     const language = voiceLanguageHint(request.language);
     if (language) {
       form.set("language", language);
@@ -122,7 +133,25 @@ export class XaiVoiceProvider implements VoiceProvider {
     const body = await readVoiceJson(res, { requireValid: res.ok });
     if (!res.ok) throw xaiRequestError(res.status, "transcribing", body);
     const text = body && typeof body === "object" && "text" in body ? body.text : undefined;
-    return { text: typeof text === "string" ? text.trim() : "" };
+    const duration =
+      body && typeof body === "object" && "duration" in body ? body.duration : undefined;
+    const providerRequestId = res.headers.get("x-request-id") ?? undefined;
+    return {
+      text: typeof text === "string" ? text.trim() : "",
+      ...(providerRequestId ? { providerRequestId } : {}),
+      ...(typeof duration === "number" && Number.isFinite(duration) && duration >= 0
+        ? {
+            usage: { model, unit: "seconds" as const, units: duration },
+          }
+        : {}),
+    };
+  }
+
+  openRealtimeSession(
+    request: RealtimeVoiceSessionRequest,
+    context: AdapterContext,
+  ): Promise<RealtimeVoiceSession> {
+    return openXaiRealtimeSession(request, context);
   }
 }
 
@@ -139,11 +168,22 @@ function xaiRequestError(status: number, what: string, body: unknown): Error {
 }
 
 export const xaiVoice: VoiceProviderDefinition = {
+  liveRate: {
+    model: XAI_REALTIME_MODEL,
+    microsPerUnit: 80000 / 60,
+    source: "https://x.ai/api/voice",
+    version: "2026-12-17",
+  },
+  transcriptionUsageUnit: () => "seconds",
+  synthesisModel: "tts",
+  transcriptionModel: TRANSCRIPTION_MODEL,
   catalog: {
     name: "xAI",
-    description: "Expressive Grok voices and transcription, with a key or a Grok sign-in.",
+    description:
+      "Expressive Grok live voice, TTS, and transcription, with a key or a Grok sign-in.",
     transcribe: true,
     modelConnection: true,
+    realtime: true,
   },
   create: () => new XaiVoiceProvider(),
 };

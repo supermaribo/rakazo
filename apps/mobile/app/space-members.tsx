@@ -3,26 +3,41 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { SpaceMember } from "@rakazo/contracts";
 import { accountDisplay, spaceInvitee } from "@rakazo/core";
+import { spaceSharingConfirmation } from "@rakazo/i18n/space-sharing";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Platform, ScrollView, Share, StyleSheet } from "react-native";
-import { LoadFailure } from "../components/load-failure";
-import { NativeSymbol } from "../components/native-symbol";
-import { SettingsGroup, SettingsInputRow, SettingsRow } from "../components/settings-group";
-import { cancelHeaderOptions } from "../components/sheet-header";
-import { selectedSpaceId } from "../lib/api";
-import { selectSpace } from "../lib/api-server";
-import { native, useMobileTokens, useResolvedAppearance, useThemedStyles } from "../lib/native";
-import { targetRpcQuery, useSave } from "../lib/query";
-import { useScreenQuery } from "../lib/screen-query";
-import { settingsTarget } from "../lib/settings-target";
-import { errorText } from "../lib/user-error";
+import { NativeSymbol } from "../components/native/native-symbol";
+import { cancelHeaderOptions } from "../components/native/sheet-header";
+import {
+  SettingsGroup,
+  SettingsInputRow,
+  SettingsRow,
+  SettingsSwitch,
+} from "../components/settings/settings-group";
+import { LoadFailure } from "../components/ui/load-failure";
+import { selectedSpaceId } from "../lib/api/api";
+import { selectSpace } from "../lib/api/api-server";
+import { errorText } from "../lib/api/user-error";
+import { useSideInsets } from "../lib/layout/side-insets";
+import {
+  native,
+  useMobileTokens,
+  useResolvedAppearance,
+  useThemedStyles,
+} from "../lib/native/native";
+import { targetRpcQuery, useSave } from "../lib/query/query";
+import { useScreenQuery } from "../lib/query/screen-query";
+import { settingsTarget } from "../lib/query/settings-target";
+import { useBackToSettings } from "../lib/settings/back-to-settings";
 
 /** The menu actions that share a link or email one instead of adding someone from the organization. */
 const LINK_ACTION = "link";
 const EMAIL_ACTION = "email";
 
 export default function SpaceMembersScreen() {
+  const sideInsets = useSideInsets();
+  useBackToSettings();
   const { t } = useLingui();
   const styles = useThemedStyles(createStyles);
   const appearance = useResolvedAppearance();
@@ -87,6 +102,16 @@ export default function SpaceMembersScreen() {
         errorText(err, t`Try again.`),
       ),
   });
+  const sharing = useSave({
+    target,
+    save: (ask: { enabled: boolean; spaceName: string }, send) =>
+      send("spaces/members/setEnrollment", { spaceId, ...ask }),
+    stale: [membersRead.queryKey],
+    onFailed: (err) => {
+      void membersQuery.refetch();
+      Alert.alert(t`Could not update sharing`, errorText(err, t`Try again.`));
+    },
+  });
   const leaving = useSave({
     target,
     save: async (_, send) => {
@@ -98,7 +123,20 @@ export default function SpaceMembersScreen() {
     onFailed: (err) => Alert.alert(t`Could not leave space`, errorText(err, t`Try again.`)),
     closesScreen: true,
   });
-  const pending = change.pending || leaving.pending;
+  const pending = change.pending || leaving.pending || sharing.pending;
+
+  function confirmSharing(enabled: boolean) {
+    if (!members) return;
+    const { spaceName, organizationName } = members;
+    const confirmation = spaceSharingConfirmation(enabled, spaceName, organizationName ?? "");
+    Alert.alert(confirmation.title, confirmation.description, [
+      { text: t`Cancel`, style: "cancel" },
+      {
+        text: confirmation.confirmLabel,
+        onPress: () => sharing.run({ enabled, spaceName }),
+      },
+    ]);
+  }
 
   function confirmRemove(member: SpaceMember, label: string) {
     Alert.alert(t`Remove ${ph({ name: label })}?`, undefined, [
@@ -152,13 +190,21 @@ export default function SpaceMembersScreen() {
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        style={styles.screen}
+        style={[styles.screen, sideInsets]}
         contentContainerStyle={styles.content}
       >
         {error ? <LoadFailure message={error} onRetry={() => void membersQuery.refetch()} /> : null}
         {!members && !error ? <ActivityIndicator /> : null}
         {members ? (
           <SettingsGroup accessibilityLabel={t`Members`}>
+            {members.enrollOrganizationMembers !== undefined ? (
+              <SettingsSwitch
+                label={t`Automatically add organization members`}
+                value={members.enrollOrganizationMembers}
+                onChange={confirmSharing}
+                disabled={pending || membersQuery.isFetching || membersQuery.isError}
+              />
+            ) : null}
             {members.members.map((member) => {
               const display = accountDisplay(member, member.email);
               const row = (

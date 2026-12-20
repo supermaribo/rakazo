@@ -1,7 +1,7 @@
 import { deferred } from "@rakazo/core/test-async";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rpc", () => {
+vi.mock("./query/rpc", () => {
   // Query keys walk the client's procedure paths; these tests never call through it.
   const client = (): unknown => new Proxy(() => undefined, { get: () => client() });
   return {
@@ -11,9 +11,9 @@ vi.mock("./rpc", () => {
     rpcForSpace: client,
   };
 });
-vi.mock("./performance", () => ({ markOnce: vi.fn() }));
+vi.mock("./platform/performance", () => ({ markOnce: vi.fn() }));
 
-import { rpc, selectedSpaceId } from "./rpc";
+import { rpc, selectedSpaceId } from "./query/rpc";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,7 +41,7 @@ describe("the first load of a group link", () => {
     const first = { me: {}, groupSpaceId: "space-b" } as Awaited<ReturnType<typeof rpc.bootstrap>>;
     vi.mocked(rpc.bootstrap).mockReset().mockResolvedValue(first);
     const { takeInitialBootstrap } = await import("./bootstrap");
-    expect(rpc.bootstrap).toHaveBeenCalledWith({ groupId: "group-1" });
+    expect(rpc.bootstrap).toHaveBeenCalledWith({ inbox: true, groupId: "group-1" });
     await expect(takeInitialBootstrap(undefined, "group-1")).resolves.toEqual(first);
     expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
   });
@@ -53,7 +53,7 @@ describe("the first load of a group link", () => {
       .mockResolvedValue({ me: {} } as Awaited<ReturnType<typeof rpc.bootstrap>>);
     const { takeInitialBootstrap } = await import("./bootstrap");
     await takeInitialBootstrap(undefined, "group-2");
-    expect(rpc.bootstrap).toHaveBeenLastCalledWith({ groupId: "group-2" });
+    expect(rpc.bootstrap).toHaveBeenLastCalledWith({ inbox: true, groupId: "group-2" });
     expect(rpc.bootstrap).toHaveBeenCalledTimes(2);
   });
 });
@@ -67,7 +67,7 @@ describe("switching spaces in place", () => {
     await primeSpaceBootstrap("space-b", "bot-b");
     vi.mocked(selectedSpaceId).mockReturnValue("space-b");
     expect(rpc.bootstrap).toHaveBeenCalledWith(
-      { botId: "bot-b" },
+      { inbox: true, botId: "bot-b" },
       { context: { spaceId: "space-b" } },
     );
     await expect(takeInitialBootstrap("bot-b")).resolves.toBe(other);
@@ -85,7 +85,7 @@ describe("switching spaces in place", () => {
     const primed = primeSpaceBootstrap("space-b", "bot-b");
     discardPrimedBootstrap(primed);
     await takeInitialBootstrap("bot-b");
-    expect(rpc.bootstrap).toHaveBeenLastCalledWith({ botId: "bot-b" });
+    expect(rpc.bootstrap).toHaveBeenLastCalledWith({ inbox: true, botId: "bot-b" });
     expect(rpc.bootstrap).toHaveBeenCalledTimes(2);
   });
 });
@@ -108,7 +108,7 @@ describe("revisiting a space", () => {
     expect(getMaxUploadSizeBytes()).toBe(4321);
     await expect(taken).resolves.toBe(fresh);
     expect(rpc.bootstrap).toHaveBeenCalledWith(
-      { botId: "bot-b" },
+      { inbox: true, botId: "bot-b" },
       { context: { spaceId: "space-b" } },
     );
     expect(peekBootstrapSeed("bot-b")).toBeUndefined();
@@ -119,7 +119,7 @@ describe("revisiting a space", () => {
     vi.mocked(rpc.bootstrap)
       .mockReset()
       .mockResolvedValue({ me: {} } as Awaited<ReturnType<typeof rpc.bootstrap>>);
-    const { queryClient, spaceSeedKey } = await import("./query");
+    const { queryClient, spaceSeedKey } = await import("./query/query");
     const { peekBootstrapSeed, primeSpaceBootstrap } = await import("./bootstrap");
     // Left while showing bot-b1; the switch back targets bot-b2.
     const left = { me: { spaceId: "space-b" }, thread: { botId: "bot-b1" } } as Awaited<
@@ -217,7 +217,7 @@ describe("primed space isolation", () => {
     const { primeSpaceBootstrap, takeInitialBootstrap, getLabs } = await import("./bootstrap");
     await primeSpaceBootstrap("space-b");
     await expect(takeInitialBootstrap()).resolves.toBe(current);
-    expect(rpc.bootstrap).toHaveBeenLastCalledWith({});
+    expect(rpc.bootstrap).toHaveBeenLastCalledWith({ inbox: true });
     expect(rpc.bootstrap).toHaveBeenCalledTimes(2);
     expect(getLabs()).toEqual([]);
   });

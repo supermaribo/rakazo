@@ -2,17 +2,26 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { AdapterContext, ComputerRef } from "@rakazo/adapter-kit";
+import type {
+  AdapterContext,
+  ComputerRef,
+  PageBrowserCommand,
+  PageBrowserResult,
+} from "@rakazo/adapter-kit";
+import { SandboxUnavailableError } from "@rakazo/adapter-kit";
 import { COMPUTER_CACHE_ENV } from "@rakazo/core/node/desktop-runtime";
 import { getLogger } from "@rakazo/logging";
-import type { RawExecEvent } from "../../../exec-computer.js";
-import { RawExecChannel, COMPUTER_IMAGE_WORKSPACE as WORKSPACE } from "../../../exec-computer.js";
+import type { RawExecEvent } from "../../../computers/sandbox/exec-computer.js";
+import {
+  RawExecChannel,
+  COMPUTER_IMAGE_WORKSPACE as WORKSPACE,
+} from "../../../computers/sandbox/exec-computer.js";
 import {
   DESKTOP_PORT_START,
   ImageComputerSandbox,
   READY_PORT,
-} from "../../../image-computer-sandbox.js";
-import { sandboxNotFoundError } from "../../../sandbox-errors.js";
+} from "../../../computers/sandbox/image-computer-sandbox.js";
+import { sandboxNotFoundError } from "../../../computers/sandbox/sandbox-errors.js";
 
 const DEFAULT_COMPUTER_IMAGE = "ghcr.io/elie222/rakazo/computer:edge";
 const DEFAULT_CPUS = "2";
@@ -192,6 +201,14 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
     await this.removeOwned(containerName(computer), computer.botId);
   }
 
+  async pageBrowser(
+    computer: ComputerRef,
+    request: PageBrowserCommand,
+    context: AdapterContext,
+  ): Promise<PageBrowserResult> {
+    return this.desktops.pageBrowser(computer, request, context);
+  }
+
   private async removeOwned(name: string, botId: string) {
     const existing = await this.inspect(name, AbortSignal.timeout(CLI_TIMEOUT_MS));
     if (existing) this.assertOwner(existing, name, botId);
@@ -235,14 +252,20 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
   private async lockDown(name: string, signal: AbortSignal) {
     const gateway = (await this.inspect(name, signal))?.status?.networks?.[0]?.ipv4Gateway;
     if (!gateway) throw new Error(`VM computer ${name} has no network gateway`);
+    // `/`, not the image WORKDIR: /home/rakazo is mode 0700 and uid 0 cannot chdir into it.
     const asRoot = async (args: string[], input?: string) => {
-      const result = await this.cliRun(["exec", "--uid", "0", "--gid", "0", ...args], signal, {
-        allowFailure: true,
-        input,
-      });
+      const result = await this.cliRun(
+        ["exec", "--uid", "0", "--gid", "0", "--workdir", "/", ...args],
+        signal,
+        { allowFailure: true, input },
+      );
       if (result.code !== 0) {
+        const detail = result.stderr.trim() || `exit ${result.code}`;
+        const missingNft = detail.includes("nft: not found");
         throw new Error(
-          `VM computer ${name} could not lock down its network; local-vm needs a computer image with nft: ${result.stderr.trim() || `exit ${result.code}`}`,
+          `VM computer ${name} could not lock down its network${
+            missingNft ? "; local-vm needs a computer image with nft" : ""
+          }: ${detail}`,
         );
       }
     };
@@ -262,9 +285,11 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
     while (true) {
       if (await this.screenGatewayUp(computer, context)) return;
       if (Date.now() >= deadline) {
-        throw new Error(
-          `VM computer ${name} did not become ready within ${this.readyTimeoutMs} ms`,
-        );
+        throw new SandboxUnavailableError({
+          cause: new Error(
+            `VM computer ${name} did not become ready within ${this.readyTimeoutMs} ms`,
+          ),
+        });
       }
       await sleep(500, undefined, { signal: context.signal });
     }
@@ -351,8 +376,19 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
       ],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
-    const channel = new RawExecChannel(signal, timeoutMs, () => child.kill("SIGTERM"));
-    child.stdout.on("data", (data: Buffer) => channel.push({ type: "stdout", data }));
+    const stdout = child.stdout;
+    const channel = new RawExecChannel(
+      signal,
+      timeoutMs,
+      () => child.kill("SIGTERM"),
+      (paused) => {
+        // The pipe is the backpressure: a paused stdout blocks the child on its next write.
+        if (!stdout) return;
+        if (paused) stdout.pause();
+        else if (!stdout.destroyed) stdout.resume();
+      },
+    );
+    stdout?.on("data", (data: Buffer) => channel.push({ type: "stdout", data }));
     child.stderr.on("data", (data: Buffer) => channel.push({ type: "stderr", data }));
     child.once("error", (error) => channel.stop(127, `${error.message}\n`));
     child.once("close", (code) => channel.finish(code ?? 1));

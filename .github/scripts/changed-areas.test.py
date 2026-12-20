@@ -63,7 +63,7 @@ def vitest_config_files(config):
     return sorted(paths)
 
 
-AREAS = ("web", "e2e", "server", "www", "native", "compose", "all_packages")
+AREAS = ("web", "e2e", "www", "native", "compose", "all_packages", "computer_lifecycle")
 EVERY_SHARD = "[1,2,3,4]"
 
 
@@ -71,7 +71,7 @@ def expect(*on, unit=EVERY_SHARD):
     return {**{area: str(area in on).lower() for area in AREAS}, "unit_shards": unit}
 
 
-PRODUCT = ("web", "e2e", "server")
+PRODUCT = ("web", "e2e")
 EVERY_BROWSER_AREA = (*PRODUCT, "www")
 
 
@@ -85,18 +85,34 @@ class ChangedAreasTests(unittest.TestCase):
             ("docs/getting-started.md", expect("www", unit="[1]")),
             ("apps/www/src/page.astro", expect("www", unit="[1]")),
             ("apps/www/package.json", expect(*EVERY_BROWSER_AREA, "all_packages")),
-            ("apps/worker/src/index.ts", expect("web", "server")),
-            ("packages/adapters/src/slack.ts", expect("web", "e2e", "server")),
-            ("packages/adapters/src/scripted-runtime.ts", expect("web", "e2e", "server")),
-            ("packages/adapters/src/host-computer-runner.ts", expect("web", "e2e", "server", "native")),
-            ("packages/adapters/src/computer-workspace.ts", expect("web", "e2e", "server", "native")),
-            ("packages/adapters/src/file-handle-path.ts", expect("web", "e2e", "server", "native")),
-            ("packages/adapters/src/workspace-save-policy.ts", expect("web", "e2e", "server", "native")),
+            ("apps/exact/app.forma", expect("web")),
+            ("apps/worker/src/index.ts", expect("web")),
+            ("packages/adapters/src/slack.ts", expect("web", "e2e")),
+            ("packages/adapters/src/runtime/scripted-runtime.ts", expect("web", "e2e")),
+            ("packages/adapters/src/computers/host/host-computer-runner.ts", expect("web", "e2e", "native")),
+            ("packages/db/prisma/migrations/20260101000000_update/migration.sql", expect(*PRODUCT, "computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e", "native", "computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-lifecycle.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-execution-lease.ts", expect(*PRODUCT, "native", "computer_lifecycle")),
+            ("packages/adapters/src/providers/computer/boat/boat-restore.ts", expect(*PRODUCT, "computer_lifecycle")),
+            ("packages/adapters/src/providers/computer/e2b/e2b-sandbox.ts", expect("web", "e2e")),
+            ("packages/adapters/src/providers/computer/desktop/desktop-sandbox.ts", expect("web", "e2e", "native")),
+            (
+                "packages/adapters/src/providers/computer/wuying/wuying-screen-policy.ts",
+                expect("web", "e2e", "native"),
+            ),
+            ("packages/adapters/src/storage/file-handle-path.ts", expect("web", "e2e", "native")),
+            ("packages/adapters/src/storage/workspace-save-policy.ts", expect(*PRODUCT, "native", "computer_lifecycle")),
             ("packages/core/src/node/desktop-runtime.ts", expect(*EVERY_BROWSER_AREA, "native")),
             (
                 "infra/compose/docker-compose.prod.yml",
-                expect(*PRODUCT, "compose", "all_packages"),
+                expect("web", "compose", "all_packages"),
             ),
+            ("packages/testkit/src/infra/upgrade-postgres-script.test.ts", expect()),
+            ("apps/web/src/components/Button.test.tsx", expect()),
+            ("packages/core/src/runs/run-error.test.ts", expect()),
+            ("packages/adapters/src/computers/host/host-computer.test.ts", expect("native")),
+            ("apps/web/e2e/chat/basic.spec.ts", expect("web", "e2e")),
             ("infra/sandboxes/computer/start.sh", expect(*PRODUCT, "all_packages")),
             ("infra/sandboxes/computer/Dockerfile", expect(*PRODUCT, "all_packages")),
             ("infra/sandboxes/supervisor/Dockerfile", expect(*PRODUCT, "all_packages")),
@@ -105,6 +121,7 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/mobile/package.json", expect(*PRODUCT, "all_packages")),
             ("tsconfig.base.json", expect(*EVERY_BROWSER_AREA, "all_packages")),
             ("scripts/build-server.mjs", expect(*PRODUCT, "all_packages")),
+            ("scripts/feature-map/feature-map.mjs", expect("web", "all_packages")),
             (
                 "scripts/setup-worktree.mjs",
                 expect(*PRODUCT, "native", "all_packages"),
@@ -115,11 +132,20 @@ class ChangedAreasTests(unittest.TestCase):
             ),
             (".agents/skills/pr-watch/pr-digest", expect("all_packages")),
             (".agents/skills/translate/catalog-gaps.ts", expect("all_packages")),
-            ("packages/core/README.md", expect(*EVERY_BROWSER_AREA)),
-            ("packages/core/src/run-error.ts", expect(*EVERY_BROWSER_AREA)),
+            ("packages/core/README.md", expect(unit="[]")),
+            ("apps/web/README.md", expect(unit="[]")),
+            ("apps/cli/README.md", expect("web")),
+            ("apps/cli/src/index.ts", expect("web")),
+            ("apps/cli/scripts/package-bundle.mjs", expect("web")),
+            ("apps/desktop/src/main/index.ts", expect("web", "native")),
+            ("packages/i18n/locales/en/messages.po", expect("web", "e2e")),
+            ("packages/i18n/locales/fr/messages.po", expect("web")),
+            ("examples/plugin/SKILL.md", expect("web", "e2e", "all_packages")),
+            ("packages/core/src/runs/run-error.ts", expect(*EVERY_BROWSER_AREA)),
             ("pnpm-lock.yaml", expect(*AREAS)),
             (".github/workflows/ci.yml", expect(*AREAS)),
             (".github/workflows/playwright.yml", expect(*AREAS)),
+            (".github/workflows/test-suites.yml", expect(*AREAS)),
             (".github/actions/setup-workspace/action.yml", expect(*AREAS)),
             (".github/scripts/restore-postgres-image.sh", expect(*AREAS)),
             (".github/actions/start-postgres/action.yml", expect(*AREAS)),
@@ -168,7 +194,7 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/web/src/app.ts", expect("web", "e2e")),
             ("packages/ui-web/src/button.tsx", expect("web", "e2e", "www")),
             ("packages/chat-ui/src/thread.tsx", expect("web", "e2e")),
-            ("apps/desktop/src/main/main.ts", expect("web", "e2e", "native")),
+            ("apps/desktop/src/main/main.ts", expect("web", "native")),
             ("apps/web/package.json", expect(*PRODUCT, "all_packages")),
             ("packages/ui-tokens/src/tokens.ts", expect(*EVERY_BROWSER_AREA)),
         ]
@@ -207,8 +233,8 @@ class ChangedAreasTests(unittest.TestCase):
 
     def test_marketing_screenshots_follow_the_packages_the_site_imports(self):
         cases = [
-            ("packages/contracts/src/client-build.ts", expect(*EVERY_BROWSER_AREA)),
-            ("packages/db/src/client.ts", expect(*PRODUCT)),
+            ("packages/contracts/src/clients/client-build.ts", expect(*EVERY_BROWSER_AREA)),
+            ("packages/db/src/database/client.ts", expect(*PRODUCT)),
             ("apps/api/src/server.ts", expect(*PRODUCT)),
         ]
         for path, expected in cases:
